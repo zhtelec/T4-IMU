@@ -2,9 +2,10 @@
 #define _CONFIG_H_
 
 
-#define CONFIG_VERSION_TEXT                     "0.00.00.202610250"
+#define CONFIG_VERSION_TEXT                     "0.00.00.202612240"
 
 // DEBUG
+#define CONFIG_DEBUG_GDB_USB1                   0
 #define CONFIG_DEBUG_UART_AS6668                0
 
 
@@ -219,7 +220,7 @@
 // GNSS
 #define CONFIG_GNSS_SERIAL_IF                   Serial2
 #define CONGIG_GNSS_SERIAL_BAUD                 921600
-#define CONGIG_GNSS_SERIAL_RXBUF_SIZE           2048
+#define CONGIG_GNSS_SERIAL_RXBUF_SIZE           4096
 #define CONGIG_GNSS_UPDATE_INTERVAL             50000  // in us
 #define CONFIG_GNSS_VAL10E9                     (1000*1000*1000)
 #define CONFIG_GNSS_LOCK_COUNT                  (5)
@@ -229,6 +230,7 @@
 #define CONFIG_GNSS_CALCAVE_THRESHOLD_HLLH_CLAS 600
 #define CONFIG_GNSS_CALCAVE_THRESHOLD_VLLH_CLAS 1000
 #define CONFIG_GNSS_SWTICH_BASE_TIME            300
+#define CONFIG_GNSS_RATE_MEAS                   1000    // in ms   nav report rate
 
 
 // GNSS D9C

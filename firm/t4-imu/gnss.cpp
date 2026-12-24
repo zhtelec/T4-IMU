@@ -23,20 +23,66 @@
 #define GNSS_DEBUG_SHOW_PACKET_ENABLE   0
 #define GNSS_DEBUG_SHOW_CLAS_RTCM       0
 
+#define GNSS_MON_VER_PAYLOAD_SIZE       512
 
-static SFE_UBLOX_GNSS_SERIAL  GnssDev;
-static SFE_UBLOX_GNSS_SERIAL  GnssDevClas;
+class SFE_UBLOX_GNSS_SERIAL_EX : public SFE_UBLOX_GNSS_SERIAL {
+public:
+  struct {
+    char    swVersion[30];
+    char    hwVersion[10];
+    uint8_t extensionNo;
+    char    extension[10][30];
+  } minfo;
+
+  bool getModuleInfo(uint16_t maxWait = 1100) {
+    memset(&minfo, 0, sizeof(minfo));
+    uint8_t customPayload[GNSS_MON_VER_PAYLOAD_SIZE];
+    ubxPacket customCfg = {0, 0, 0, 0, 0, customPayload, 0, 0,
+                           SFE_UBLOX_PACKET_VALIDITY_NOT_DEFINED,
+                           SFE_UBLOX_PACKET_VALIDITY_NOT_DEFINED};
+    customCfg.cls = UBX_CLASS_MON;
+    customCfg.id  = UBX_MON_VER;
+    customCfg.len = 0;
+    customCfg.startingSpot = 0;
+    if (sendCommand(&customCfg, maxWait) != SFE_UBLOX_STATUS_DATA_RECEIVED) return false;
+    uint16_t pos = 0;
+    for (int i = 0; i < 30; i++) minfo.swVersion[i] = customPayload[pos++];
+    for (int i = 0; i < 10; i++) minfo.hwVersion[i] = customPayload[pos++];
+    while (customCfg.len >= pos + 30 && minfo.extensionNo < 10) {
+      for (int i = 0; i < 30; i++) {
+        minfo.extension[minfo.extensionNo][i] = customPayload[pos++];
+      }
+      minfo.extensionNo++;
+    }
+    return true;
+  }
+
+  int getModuleType(uint16_t maxWait = 1100) {
+    if (!getModuleInfo(maxWait)) return GNSS_MODULE_UNKNOWN;
+    for (int i = 0; i < minfo.extensionNo; i++) {
+      if      (strstr(minfo.extension[i], "MOD="GNSS_MODULE_TEXT_F9P))  return GNSS_MODULE_F9P;
+      else if (strstr(minfo.extension[i], "MOD=ZED-X20P")) return GNSS_MODULE_X20P;
+      else if (strstr(minfo.extension[i], "MOD=ZED-F20P")) return GNSS_MODULE_F20P;
+    }
+    return GNSS_MODULE_UNKNOWN;
+  }
+};
+
+static SFE_UBLOX_GNSS_SERIAL_EX  GnssDev;
+static SFE_UBLOX_GNSS_SERIAL_EX  GnssDevClas;
 
 struct _stGnss {
   int64_t               tSecPrev;
 
-  SFE_UBLOX_GNSS_SERIAL *dev;
-  HardwareSerial        *devSerial;
-  uint8_t               devSerialRxBuf[CONGIG_GNSS_SERIAL_RXBUF_SIZE];
+  SFE_UBLOX_GNSS_SERIAL_EX *dev;
+  HardwareSerial           *devSerial;
+  //uint8_t                  devSerialRxBuf[CONGIG_GNSS_SERIAL_RXBUF_SIZE];
 
-  SFE_UBLOX_GNSS_SERIAL *devClas;
-  HardwareSerial        *devSerialClas;
-  uint8_t               devSerialRxBufClas[CONGIG_GNSS_SERIAL_RXBUF_SIZE];
+  SFE_UBLOX_GNSS_SERIAL_EX *devClas;
+  HardwareSerial            *devSerialClas;
+  //uint8_t                   devSerialRxBufClas[CONGIG_GNSS_SERIAL_CLAS_RXBUF_SIZE];
+
+  int                       moduleType;
 
   int                   week;
   int                   msecOfWeek;
@@ -78,23 +124,31 @@ struct _stGnss {
 };
 static struct _stGnss   gnss;
 
-#define GnssIsNoFix(type, flags)        (type == 0)
-#define GnssIs2d(type, flags)           (type == 2)
-#define GnssIs3d(type, flags)           (type == 3 && !(flags & 2))
-#define GnssIs3dDgnss(type, flags)      (type == 3 &&  (flags & 2) && (flags & 0xc0) == 0x00)
-#define GnssIs3dFloat(type, flags)      (type == 3 &&  (flags & 2) && (flags & 0xc0) == 0x40)
-#define GnssIs3dFixed(type, flags)      (type == 3 &&  (flags & 2) && (flags & 0xc0) == 0x80)
-#define GnssIsTime(type, flags)         (type == 5)
+DMAMEM static uint8_t   gnssDevSerialRxBuf[CONGIG_GNSS_SERIAL_RXBUF_SIZE];
+DMAMEM static uint8_t   gnssDevSerialRxBufClas[CONGIG_GNSS_SERIAL_CLAS_RXBUF_SIZE];
 
-static const char       gnssFixText_NoFix[]             = "No fix";
+
+#define GNSS_TYPE_NOFIX         0
+#define GNSS_TYPE_2D            2
+#define GNSS_TYPE_3D            3
+#define GNSS_TYPE_TIME          5
+#define GnssIsNoFix(type, flags)        (type == GNSS_TYPE_NOFIX)
+#define GnssIs2d(type, flags)           (type == GNSS_TYPE_2D)
+#define GnssIs3d(type, flags)           (type == GNSS_TYPE_3D   && !(flags & 2))
+#define GnssIs3dDgnss(type, flags)      (type == GNSS_TYPE_3D   &&  (flags & 2) && (flags & 0xc0) == 0x00)
+#define GnssIs3dFloat(type, flags)      (type == GNSS_TYPE_3D   &&  (flags & 2) && (flags & 0xc0) == 0x40)
+#define GnssIs3dFixed(type, flags)      (type == GNSS_TYPE_3D   &&  (flags & 2) && (flags & 0xc0) == 0x80)
+#define GnssIsTime(type, flags)         (type == GNSS_TYPE_TIME)
+
+static const char       gnssFixText_NoFix[]             = "NO FIX";
 static const char       gnssFixText_DeadReckoning[]     = "Dead Reckoning";
-static const char       gnssFixText_2dFix[]             = "2D fix";
+static const char       gnssFixText_2dFix[]             = "2D FIX";
 static const char       gnssFixText_3dFix[]             = "3D";
 static const char       gnssFixText_3dFixDgnss[]        = "3D/DGNSS";
-static const char       gnssFixText_3dFixFloat[]        = "3D/DGNSS/Float";
-static const char       gnssFixText_3dFixFixed[]        = "3D/DGNSS/Fixed";
+static const char       gnssFixText_3dFixFloat[]        = "3D/DGNSS/FLOAT";
+static const char       gnssFixText_3dFixFixed[]        = "3D/DGNSS/FIXED";
 static const char       gnssFixText_GnssDeadReckoning[] = "GNSS+Dead Reckoning combined";
-static const char       gnssFixText_TimeOnly[]          = "Time only";
+static const char       gnssFixText_TimeOnly[]          = "TIME ONLY";
 
 
 
@@ -107,10 +161,31 @@ GnssInit(void)
   memset(&gnss, 0, sizeof(gnss));
   gnss.fixValue = GNSS_FIXVALUE_INVALID;
 
+  // setup main module
+  GnssInitModule();
+
+  if(SystemGetBoardId() == CONFIG_BOARDID_T4_IMU_PTPGM) {
+    // setup clas
+    GnssInitModuleClas();
+    // set tmode to the main module
+    GnssInitModuleTmode();
+  }
+
+  return;
+}
+
+
+static void
+GnssInitModule(void)
+{
+  int           re;
+  uint32_t      val;
+
   // set data pointer
   gnss.devSerial = &CONFIG_GNSS_SERIAL_IF;
-  CONFIG_GNSS_SERIAL_IF.addMemoryForRead(gnss.devSerialRxBuf, sizeof(gnss.devSerialRxBuf));
+  CONFIG_GNSS_SERIAL_IF.addMemoryForRead(gnssDevSerialRxBuf, sizeof(gnssDevSerialRxBuf));
   gnss.devSerial->begin(CONGIG_GNSS_SERIAL_BAUD);
+  gnss.devSerial->setTimeout(0);
   gnss.dev = &GnssDev;
 
 #if GNSS_DEBUG_SHOW_PACKET_ENABLE
@@ -118,6 +193,7 @@ GnssInit(void)
 #endif
 
   gnss.dev->setRTCMBufferSize(2048);
+  gnss.dev->setPacketCfgPayloadSize(GNSS_MON_VER_PAYLOAD_SIZE);
   // begin the gnss library
   gnss.dev->begin(*gnss.devSerial, 10, true);
 
@@ -127,6 +203,17 @@ GnssInit(void)
   re = gnss.dev->setVal32(UBLOX_CFG_UART1_BAUDRATE, val, VAL_LAYER_RAM, 100);
   Serial.printf("# gnss: UART1_BAUDRATE = %d... done\n", val);
   gnss.devSerial->begin(CONGIG_GNSS_SERIAL_BAUD);
+
+  // detect module type
+  gnss.moduleType = gnss.dev->getModuleType();
+  static const char *moduleTypeText[] = {
+    GNSS_MODULE_TEXT_UNKNOWN, GNSS_MODULE_TEXT_F9P,
+    GNSS_MODULE_TEXT_X20P,    GNSS_MODULE_TEXT_F20P
+  };
+  int mtype = gnss.moduleType;
+  if (mtype < 0 || mtype >= (int)(sizeof(moduleTypeText)/sizeof(moduleTypeText[0])))
+    mtype = 0;
+  Serial.printf("# gnss: moduleType = %d [%s]\n", gnss.moduleType, moduleTypeText[mtype]);
 
   // set basic settings
   val = 1;
@@ -153,74 +240,93 @@ GnssInit(void)
   re = gnss.dev->setVal32(UBLOX_CFG_TP_LEN_LOCK_TP1, val);
   Serial.printf("# gnss: TP_LEN_LOCK_TP1 = %d... %s\n", val, re?"done": "ng");
 
+  val =  CONFIG_GNSS_RATE_MEAS;
+  re = gnss.dev->setVal32(UBLOX_CFG_RATE_MEAS, val);
+  Serial.printf("# gnss: RATE_MES = %d... %s\n", val, re?"done": "ng");
+
   //gnss.dev->setAutoPVT(true);
   gnss.dev->setAutoPVTcallbackPtr(GnssCallbackPvt);
   gnss.dev->setAutoHPPOSLLHcallbackPtr(GnssCallbackHpPosLLH);
   gnss.dev->setRTCM1005callbackPtr(GnssCallbackRtcm1005);
+}
+static void
+GnssInitModuleTmode(void)
+{
+  int           re;
+  uint32_t      val;
 
-
-  //*****************************************
-  // setup clas serial port
-  if(SystemGetBoardId() == CONFIG_BOARDID_T4_IMU_PTPGM) {
-
-    // set data pointer
-    gnss.devSerialClas = &CONFIG_GNSS_SERIAL_CLAS_IF;
-    CONFIG_GNSS_SERIAL_CLAS_IF.addMemoryForRead(gnss.devSerialRxBufClas, sizeof(gnss.devSerialRxBufClas));
-    gnss.devSerialClas->begin(CONGIG_GNSS_SERIAL_CLAS_BAUD);
-    gnss.devClas = &GnssDevClas;
-
-    // begin the gnss library of D9C
-    gnss.devClas->begin(*gnss.devSerialClas, 10, true);
-
-    // set the serial baud
-    GnssInitSetBaud(gnss.devClas, gnss.devSerialClas);
-    val =  CONGIG_GNSS_SERIAL_BAUD;
-    re = gnss.devClas->setVal32(UBLOX_CFG_UART1_BAUDRATE, val, VAL_LAYER_RAM, 100);
-    Serial.printf("# gnss: D9C UART1_BAUDRATE = %d... done\n", val);
-    gnss.devSerialClas->begin(CONGIG_GNSS_SERIAL_BAUD);
-
-    val = 0;
-    re = gnss.dev->setVal32( UBLOX_CFG_TMODE_MODE, val);
-    Serial.printf("# gnss: TIME_MODE = %d... %s\n", val, re?"done": "ng");
+  val = 0;
+  re = gnss.dev->setVal32( UBLOX_CFG_TMODE_MODE, val);
+  Serial.printf("# gnss: TIME_MODE = %d... %s\n", val, re?"done": "ng");
 
 #if 0
-    val = 1;
-    re = gnss.dev->setVal32( UBLOX_CFG_TMODE_MODE, val);
-    Serial.printf("# gnss: TIME_MODE = %d... %s\n", val, re?"done": "ng");
+  val = 1;
+  re = gnss.dev->setVal32( UBLOX_CFG_TMODE_MODE, val);
+  Serial.printf("# gnss: TIME_MODE = %d... %s\n", val, re?"done": "ng");
 
-    val = 300;
-    re = gnss.dev->setVal32(UBLOX_CFG_TMODE_SVIN_MIN_DUR, val);
-    Serial.printf("# gnss: TIME_MODE = %d... %s\n", val, re?"done": "ng");
+  val = 300;
+  re = gnss.dev->setVal32(UBLOX_CFG_TMODE_SVIN_MIN_DUR, val);
+  Serial.printf("# gnss: TIME_MODE = %d... %s\n", val, re?"done": "ng");
 
-    val = 5000;
-    re = gnss.dev->setVal32(UBLOX_CFG_TMODE_SVIN_ACC_LIMIT, val);
-    Serial.printf("# gnss: TIME_MODE = %d... %s\n", val, re?"done": "ng");
+  val = 5000;
+  re = gnss.dev->setVal32(UBLOX_CFG_TMODE_SVIN_ACC_LIMIT, val);
+  Serial.printf("# gnss: TIME_MODE = %d... %s\n", val, re?"done": "ng");
 #endif
 
-    val = 1;
-    re = gnss.dev->setVal32(UBLOX_CFG_MSGOUT_RTCM_3X_TYPE1005_UART1, val);
-    Serial.printf("# gnss: RTCM_3X_TYPE1005 = %d... %s\n", val, re?"done": "ng");
+  val = 1;
+  re = gnss.dev->setVal32(UBLOX_CFG_MSGOUT_RTCM_3X_TYPE1005_UART1, val);
+  Serial.printf("# gnss: RTCM_3X_TYPE1005 = %d... %s\n", val, re?"done": "ng");
 
-    val = 1;
-    re = gnss.dev->setVal32(UBLOX_CFG_MSGOUT_RTCM_3X_TYPE1074_UART1, val);              // GPS
-    Serial.printf("# gnss: RTCM_3X_TYPE1074 = %d... %s\n", val, re?"done": "ng");
+  val = 1;
+  re = gnss.dev->setVal32(UBLOX_CFG_MSGOUT_RTCM_3X_TYPE1074_UART1, val);              // GPS
+  Serial.printf("# gnss: RTCM_3X_TYPE1074 = %d... %s\n", val, re?"done": "ng");
 
 #if 0
-    val = 1;
-    re = gnss.dev->setVal32(UBLOX_CFG_MSGOUT_RTCM_3X_TYPE1114_UART1, val);              // QZSS  ZED-F9P is not support yet
-    Serial.printf("# gnss: RTCM_3X_TYPE1114 = %d... %s\n", val, re?"done": "ng");
+  val = 1;
+  re = gnss.dev->setVal32(UBLOX_CFG_MSGOUT_RTCM_3X_TYPE1114_UART1, val);              // QZSS  ZED-F9P is not support yet
+  Serial.printf("# gnss: RTCM_3X_TYPE1114 = %d... %s\n", val, re?"done": "ng");
 #endif
 
-    val = 1;
-    re = gnss.dev->setVal32(UBLOX_CFG_MSGOUT_RTCM_3X_TYPE1094_UART1, val);              // GALILEO
-    Serial.printf("# gnss: RTCM_3X_TYPE1094 = %d... %s\n", val, re?"done": "ng");
-
-    // set callback of D9C
-    gnss.devClas->setRXMQZSSL6messageCallbackPtr(GnssCallbackQzssL6);
-
-  }
+  val = 1;
+  re = gnss.dev->setVal32(UBLOX_CFG_MSGOUT_RTCM_3X_TYPE1094_UART1, val);              // GALILEO
+  Serial.printf("# gnss: RTCM_3X_TYPE1094 = %d... %s\n", val, re?"done": "ng");
 
   return;
+}
+static void
+GnssInitModuleClas(void)
+{
+  int           re;
+  uint32_t      val;
+
+  // set data pointer
+  gnss.devSerialClas = &CONFIG_GNSS_SERIAL_CLAS_IF;
+  CONFIG_GNSS_SERIAL_CLAS_IF.addMemoryForRead(gnssDevSerialRxBufClas, sizeof(gnssDevSerialRxBufClas));
+  gnss.devSerialClas->begin(CONGIG_GNSS_SERIAL_CLAS_BAUD);
+  gnss.devSerialClas->setTimeout(0);
+  gnss.devClas = &GnssDevClas;
+
+  // begin the gnss library of D9C
+  gnss.devClas->begin(*gnss.devSerialClas, 10, true);
+
+  // set the serial baud
+  GnssInitSetBaud(gnss.devClas, gnss.devSerialClas);
+  val =  CONGIG_GNSS_SERIAL_BAUD;
+  re = gnss.devClas->setVal32(UBLOX_CFG_UART1_BAUDRATE, val, VAL_LAYER_RAM, 100);
+  Serial.printf("# gnss: D9C UART1_BAUDRATE = %d... done\n", val);
+  gnss.devSerialClas->begin(CONGIG_GNSS_SERIAL_BAUD);
+
+  // set callback of D9C
+  gnss.devClas->setRXMQZSSL6messageCallbackPtr(GnssCallbackQzssL6);
+
+  return;
+}
+
+
+int
+GnssGetModuleType(void)
+{
+  return gnss.moduleType;
 }
 
 
@@ -239,11 +345,11 @@ GnssLoop(void)
   if(SystemGetBoardId() == CONFIG_BOARDID_T4_IMU_PTPGM) {
     gnss.devClas->checkUblox();
     gnss.devClas->checkCallbacks();
+
     if(gnss.fixValue == GNSS_FIXVALUE_TIMEONLY) {
       GnssRecvRtcm();
     }
   }
-
 
   if((gnss.t1Sec - SystemGetCounter()) >= 1000) {
     gnss.t1Sec = SystemGetCounter();
@@ -467,11 +573,13 @@ GnssCallbackHpPosLLH(UBX_NAV_HPPOSLLH_data_t *pHpPos)
     // calc pos average
     if((pPkt->hAcc <= CONFIG_GNSS_CALCAVE_THRESHOLD_HLLH      && pPkt->vAcc <= CONFIG_GNSS_CALCAVE_THRESHOLD_VLLH      && SystemGetBoardId() == CONFIG_BOARDID_T4_PTPGM) ||
        (pPkt->hAcc <= CONFIG_GNSS_CALCAVE_THRESHOLD_HLLH_CLAS && pPkt->vAcc <= CONFIG_GNSS_CALCAVE_THRESHOLD_VLLH_CLAS && SystemGetBoardId() == CONFIG_BOARDID_T4_IMU_PTPGM) ) {
-      gnss.llhAverageLatitude  += pPkt->lat;
-      gnss.llhAverageLongitude += pPkt->lon;
-      gnss.llhAverageHeight    += pPkt->height;
-      gnss.llhAverage_hMSL     += pPkt->hMSL;
-      gnss.llhAverageCount++;
+      if(gnss.fixValue == GNSS_FIXVALUE_3D_FIXED || gnss.fixValue == GNSS_FIXVALUE_3D_FLOAT)  {
+        gnss.llhAverageLatitude  += pPkt->lat;
+        gnss.llhAverageLongitude += pPkt->lon;
+        gnss.llhAverageHeight    += pPkt->height;
+        gnss.llhAverage_hMSL     += pPkt->hMSL;
+        gnss.llhAverageCount++;
+      }
     }
 
   } else {
@@ -697,11 +805,10 @@ GnssGetFixTypeText(int fixType, int flags)
 
   switch(fixType & 7) {
   default:
-  case  0: ptr = gnssFixText_NoFix;              break;
-  case  1: ptr = gnssFixText_DeadReckoning;      break;
-  case  2: ptr = gnssFixText_2dFix;              break;
-  case  3:
-    if(flags & 2) {             // flags.diffSoln (bit1)
+  case  GNSS_TYPE_NOFIX: ptr = gnssFixText_NoFix;       break;
+  case  GNSS_TYPE_2D: ptr = gnssFixText_2dFix;          break;
+  case  GNSS_TYPE_3D:
+    if(flags & 2) {               // flags.diffSoln (bit1)
       switch((flags >> 6) & 3) {  // flags.carrSoln (bit7,6)
       default:
       case        0: ptr = gnssFixText_3dFixDgnss; break;
@@ -712,8 +819,9 @@ GnssGetFixTypeText(int fixType, int flags)
       ptr = gnssFixText_3dFix;
     }
     break;
-  case  4: ptr = gnssFixText_GnssDeadReckoning;  break;
-  case  5: ptr = gnssFixText_TimeOnly;           break;
+  case  GNSS_TYPE_TIME: ptr = gnssFixText_TimeOnly;     break;
+  case  1: // no break
+  case  4: ptr = gnssFixText_GnssDeadReckoning;         break;
 
   }
 

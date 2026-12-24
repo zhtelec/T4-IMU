@@ -30,8 +30,6 @@ static struct _stCommand        command;
 
 static int                      cmdac;
 static char                     *cmdav[16];
-uint32_t                        debug;
-int                             debugId;
 
 void
 CommandInit(void)

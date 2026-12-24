@@ -11,6 +11,10 @@
 #include        "config.h"
 #include        "system.h"
 
+#if     CONFIG_DEBUG_GDB_USB1
+#include        <TeensyDebug.h>
+#endif
+
 #include        "imu.h"
 #include        "imudrv.h"
 #include        "command.h"
@@ -59,6 +63,10 @@ TopInit(void)
   SystemPinSettings();
   SystemSetLedL(1);
   Serial.begin(115200);
+#if     CONFIG_DEBUG_GDB_USB1
+  debug.begin(SerialUSB1);
+#endif
+
   if(SystemGetBoardId() == CONFIG_BOARDID_T4_SENSECAP) {
     Serial5.begin(115200);
     Serial7.begin(115200);
